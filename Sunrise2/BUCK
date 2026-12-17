@@ -1,0 +1,47 @@
+# Xenon Forge build of the plugin: clang with the open-source Xenon Forge SDK,
+# no XDK. Build with:
+#
+#     bin/buck2 build -m release -m ppc64-ilp32 //Sunrise2:Sunrise3 --show-output
+#
+# -m ppc64-ilp32 is required: the hooks are called by console code and must
+# use the console calling convention (64-bit r14-r31 saves).
+# The MSVC/XDK build is still Sunrise3.sln.
+
+load("@xbox360//buck:xex.bzl", "xbox360_c_library", "xbox360_c_title")
+
+# Stand-ins for the XDK and C++ library headers that sources include.
+xbox360_c_library(
+    name = "xdk-compat-headers",
+    header_root = "xf/include",
+    headers = glob(["xf/include/**"]),
+)
+
+xbox360_c_title(
+    name = "Sunrise3",
+    srcs = [
+        "CoreHooks.cpp",
+        "Detour.cpp",
+        "HaloHooks.cpp",
+        "Sunrise3.cpp",
+        "Utilities.cpp",
+        "xf/imports.S",
+        "xf/ini.cpp",
+        "xf/xdk_compat.cpp",
+    ],
+    compiler_flags = [
+        "-DXENON_FORGE",
+        # No C or C++ library exists for the console: keep the host's
+        # /usr/include out and use only clang's own headers (stdarg.h,
+        # stddef.h, stdint.h) and the SDK.
+        "-ffreestanding",
+        "-nostdlibinc",
+        # The console's wchar_t is 16 bits (L"" strings go to XNotifyQueueUI).
+        "-fshort-wchar",
+    ],
+    deps = [
+        ":xdk-compat-headers",
+        "xbox360//src/sdk:crt-dll",
+    ],
+    manifest = "xex.toml",
+    visibility = ["PUBLIC"],
+)

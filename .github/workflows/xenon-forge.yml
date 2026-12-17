@@ -1,0 +1,38 @@
+name: Build (Xenon Forge)
+
+# Builds Sunrise3.xex with the open-source Xenon Forge toolchain
+# (https://github.com/landaire/xenon-forge): clang and the Xenon Forge SDK,
+# no Microsoft XDK. Buck2 downloads the pinned toolchain on first use.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Sunrise3.xex
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # DotSlash and the Buck2 release that toolchains/buck2 pins.
+      - name: Cache DotSlash and Buck2
+        uses: actions/cache@v4
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('bootstrap.sh', 'toolchains/buck2') }}
+
+      - name: Build
+        run: ./bin/buck2 build -m release -m ppc64-ilp32 //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
+
+      - name: Upload Sunrise3.xex
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sunrise3
+          path: xex/Sunrise3.xex
+          if-no-files-found: error

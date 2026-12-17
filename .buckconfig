@@ -1,0 +1,42 @@
+[cells]
+  root = .
+  prelude = prelude
+  toolchains = toolchains
+  xbox360 = xenon-forge
+  rustc_bootstrap = rustc-bootstrap
+  none = none
+
+[cell_aliases]
+  config = prelude
+  ovr_config = prelude
+  fbcode = none
+  fbsource = none
+  buck = none
+
+# The Xbox 360 target, the C SDK, the toolchain rules and xex-link come from
+# xenon-forge at a pinned commit (https://github.com/landaire/xenon-forge).
+# Same pins as https://github.com/landaire/xenon-forge-template.
+[external_cells]
+  prelude = bundled
+  xbox360 = git
+  rustc_bootstrap = git
+
+[external_cell_xbox360]
+  git_origin = https://github.com/landaire/xenon-forge
+  commit_hash = 1237957833daf4e0655b43d3e3deb294039fe48d
+
+[external_cell_rustc_bootstrap]
+  git_origin = https://github.com/landaire-contrib/buck2-rustc-bootstrap
+  commit_hash = 0f3bd7d8097fbdba637f7b1315a9cdda1376636b
+
+[parser]
+  target_platform_detector_spec = target:root//...->prelude//platforms:default \
+    target:prelude//...->prelude//platforms:default \
+    target:toolchains//...->prelude//platforms:default \
+    target:xbox360//...->prelude//platforms:default
+
+[build]
+  execution_platforms = xbox360//platforms:execution
+
+[project]
+  ignore = .git, .vs, .tools, buck-out, ipch, Sunrise2/Debug, Sunrise2/Release, Sunrise2/Release_LTCG

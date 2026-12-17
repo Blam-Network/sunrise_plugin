@@ -25,7 +25,7 @@ int NetDll_XNetStartupHook(XNCALLER_TYPE xnc, XNetStartupParams* xnsp)
 }
 
 int NetDll_XNetUnregisterInAddrHook(XNCALLER_TYPE xnc, IN_ADDR address) {
-	if (address.S_un.S_addr == activeServer.inaServer.S_un.S_addr
+	if (address.s_addr == activeServer.inaServer.s_addr
 	) {
 		return 0;
 	}
@@ -34,12 +34,12 @@ int NetDll_XNetUnregisterInAddrHook(XNCALLER_TYPE xnc, IN_ADDR address) {
 }
 
 int NetDll_XNetServerToInAddrHook(XNCALLER_TYPE n, IN_ADDR address_in, DWORD title_id, IN_ADDR* address_out) {
-	if (n == 1 && address_in.S_un.S_addr == activeServer.inaServer.S_un.S_addr
+	if (n == 1 && address_in.s_addr == activeServer.inaServer.s_addr
 		) {
 		// Skip the actual bollocks, assume sockpatch is enabled and just copy the IP.
 		// If the game manually checks for a secure 0. address, this will die.
 		// We'll solve that if it happens.
-		address_out->S_un.S_addr = address_in.S_un.S_addr;
+		address_out->s_addr = address_in.s_addr;
 		return 0;
 	}
 
@@ -158,7 +158,7 @@ struct halo_log_event
 
 
 void RegisterActiveServer(in_addr address, const char description[XTITLE_SERVER_MAX_SERVER_INFO_LEN]) {
-	activeServer.inaServer.S_un.S_addr = address.S_un.S_addr;
+	activeServer.inaServer.s_addr = address.s_addr;
 	memcpy(activeServer.szServerInfo, description, XTITLE_SERVER_MAX_SERVER_INFO_LEN);
 }
 
@@ -479,8 +479,8 @@ DWORD XMountUtilityDriveEx(DWORD dwFlags, DWORD dwBytesPerCluster, SIZE_T dwFile
 VOID SetupXMountUtilityDriveExHook(DWORD functionAddress) {
 
 	XMountUtilityDriveExDetour = Detour(
-		reinterpret_cast<decltype(&XMountUtilityDriveEx)>(functionAddress),
-		XMountUtilityDriveEx
+		(void*)reinterpret_cast<decltype(&XMountUtilityDriveEx)>(functionAddress),
+		(const void*)XMountUtilityDriveEx
 	);
 	XMountUtilityDriveExDetour.Install();
 }

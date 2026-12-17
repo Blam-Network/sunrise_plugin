@@ -352,3 +352,11 @@ MigrationBackup/
 
 # Ionide (cross platform F# VS Code tools) working folder
 .ionide/
+
+# Xenon Forge (buck2) build
+!/bin/
+/buck-out
+/out
+/xex
+/.buckconfig.local
+/.tools

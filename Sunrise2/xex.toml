@@ -1,0 +1,9 @@
+# XEX manifest of the Xenon Forge build (xex-link). The MSVC build uses xex.xml.
+#
+# A system module (DLL without TITLE) at the plugin's base address
+# (BASE_ADDR in Utilities.h). 0x91A00000 is in the system module range, so the
+# image gets 4 KB pages (SMALL_PAGES).
+load_address = 0x91A00000
+module_flags = ["DLL"]
+version = "2.0.17559.0"
+compress = true

@@ -24,7 +24,9 @@ VOID Sunrise_Print(const CHAR* fmt, ...);
 // Prints are only enabled is DO_PRINTS is defined below
 #define DO_PRINTS // Comment out to disable prints
 
-#ifdef DO_PRINTS
+#if defined(DO_PRINTS) && defined(XENON_FORGE)
+#define Sunrise_Dbg(x, ...) { do { Sunrise_Print("[Sunrise3] "  x "\n", ##__VA_ARGS__); } while(0); }
+#elif defined(DO_PRINTS)
 #define Sunrise_Dbg(x, ...) { do { Sunrise_Print("[Sunrise3] "  x "\n", __VA_ARGS__); } while(0); }
 #else
 #define Sunrise_Dbg

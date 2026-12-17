@@ -25,8 +25,8 @@ unsigned int event_update_spam_prevention(unsigned int response_flags, DWORD eve
 
 VOID SetupHalo3EventsHook(DWORD eventGenerateAddress) {
 	EventUpdateSpamPreventionDetour = Detour(
-		reinterpret_cast<decltype(&event_update_spam_prevention)>(eventGenerateAddress),
-		event_update_spam_prevention
+		(void*)reinterpret_cast<decltype(&event_update_spam_prevention)>(eventGenerateAddress),
+		(const void*)event_update_spam_prevention
 	);
 	EventUpdateSpamPreventionDetour.Install();
 }
@@ -91,8 +91,8 @@ bool c_event_manager__finalize_event(
 VOID SetupHaloReachEventsHook(DWORD functionAddress) {
 
 	EventManagerFinalizeEventDetour = Detour(
-		reinterpret_cast<decltype(&c_event_manager__finalize_event)>(functionAddress),
-		c_event_manager__finalize_event
+		(void*)reinterpret_cast<decltype(&c_event_manager__finalize_event)>(functionAddress),
+		(const void*)c_event_manager__finalize_event
 	);
 	EventManagerFinalizeEventDetour.Install();
 }
@@ -106,8 +106,8 @@ BOOL security_rsa_compute_and_verify_signature(void* hash, void* signature)
 
 VOID SetupRSAVerificationHook(DWORD functionAddress) {
 	SecurityRSAComputeAndVerifySignatureDetour = Detour(
-		reinterpret_cast<decltype(&security_rsa_compute_and_verify_signature)>(functionAddress),
-		security_rsa_compute_and_verify_signature
+		(void*)reinterpret_cast<decltype(&security_rsa_compute_and_verify_signature)>(functionAddress),
+		(const void*)security_rsa_compute_and_verify_signature
 	);
 	SecurityRSAComputeAndVerifySignatureDetour.Install();
 }

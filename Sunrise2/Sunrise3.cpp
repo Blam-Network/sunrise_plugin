@@ -389,7 +389,7 @@ VOID SetupHaloPatches() {
 
 				// Enable debug logs.
 				*((DWORD*)(0x823b23d0)) = 0x60000000;
-				// Move them from cache:\\ to d:\\ 
+				// Move them from "cache:\\" to "d:\\".
 				const char* reports_path = "d:\\reports\\";
 				memcpy(((char*)(0x820B934C)), reports_path, strlen(reports_path) + 1);
 
