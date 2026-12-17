@@ -16,7 +16,12 @@
 #include <ppcintrinsics.h>
 #include "HaloHooks.h"
 
-const char* SunriseVers = "3.2.2";
+// Bungie-style build string, {seq}.{yy}.{mm}.{dd}.{hhmm}.{branch}, which CI passes
+// in (scripts/compute-build-string.sh). Local, pull request and XDK builds are untracked.
+#ifndef SUNRISE_BUILD_STRING
+#define SUNRISE_BUILD_STRING "untracked version"
+#endif
+const char* SunriseVers = SUNRISE_BUILD_STRING;
 
 const char blamnet_description[XTITLE_SERVER_MAX_SERVER_INFO_LEN] = "required,mass_storage,other,ttl,usr,shr,web,dbg,upl,prs,std,wb2";
 
@@ -631,7 +636,7 @@ BOOL APIENTRY DllMain(HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserve
 
 		SetupLoadHooks(nullptr);
 		bIsDevkit = *(DWORD*)0x8E038610 & 0x8000 ? FALSE : TRUE; // Simple devkit check
-		Sunrise_Dbg("v%s loaded! Running on %s kernel", SunriseVers, bIsDevkit ? "Devkit" : "Retail");
+		Sunrise_Dbg("%s loaded! Running on %s kernel", SunriseVers,bIsDevkit ? "Devkit" : "Retail");
 		break;
 	case DLL_THREAD_ATTACH:
 		break;

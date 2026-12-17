@@ -1,0 +1,120 @@
+name: Build
+
+# Every branch push builds Sunrise3.xex with Xenon Forge (https://github.com/landaire/xenon-forge,
+# no Microsoft XDK) and tags the commit with its Bungie-style build string,
+# {seq}.{yy}.{mm}.{dd}.{hhmm}.{branch} (see scripts/compute-build-string.sh).
+# Pull requests build untracked in build_pr.yml. Release assets are attached by
+# release-assets.yml when a release is published on a build tag.
+#
+# The build string is compiled into the plugin (SUNRISE_BUILD_STRING) and the XEX version is
+# 0.0.{seq}.0, written into Sunrise2/xex.toml before the build.
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare build string
+    runs-on: ubuntu-24.04
+    outputs:
+      build_string: ${{ steps.compute.outputs.build_string }}
+      xex_version: ${{ steps.compute.outputs.xex_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute build string
+        id: compute
+        env:
+          SUNRISE_BRANCH: ${{ github.ref_name }}
+          SUNRISE_SEQ: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          INFO=$(./scripts/compute-build-string.sh)
+          echo "$INFO"
+          echo "$INFO" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Sunrise3.xex
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BUILD_STRING: ${{ needs.prepare.outputs.build_string }}
+      XEX_VERSION: ${{ needs.prepare.outputs.xex_version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # DotSlash and the Buck2 release that toolchains/buck2 pins.
+      - name: Cache DotSlash and Buck2
+        uses: actions/cache@v4
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('bootstrap.sh', 'toolchains/buck2') }}
+
+      - name: Write the XEX version
+        run: |
+          set -euo pipefail
+          sed -i -E "s/^version = \".*\"$/version = \"${XEX_VERSION}\"/" Sunrise2/xex.toml
+          grep '^version' Sunrise2/xex.toml
+
+      - name: Build
+        run: >-
+          ./bin/buck2 build -m release -m ppc64-ilp32
+          -c "sunrise.build_string=${BUILD_STRING}"
+          //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
+
+      # The file keeps its name, since Sunrise3.xex is what launch.ini points at; the artifact
+      # name carries the build string.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sunrise3-${{ needs.prepare.outputs.build_string }}
+          path: xex/Sunrise3.xex
+          if-no-files-found: error
+
+  tag:
+    name: Tag build
+    needs: [prepare, build]
+    # Tag even when the build fails: seq is the run number and has to stay unique per commit.
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create build tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.build_string }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TAG" || "$TAG" == "untracked version" ]]; then
+            echo "Refusing to tag untracked build"
+            exit 1
+          fi
+
+          if gh api "repos/${REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists"
+            exit 0
+          fi
+
+          TAG_OBJECT=$(gh api "repos/${REPO}/git/tags" \
+            -f tag="$TAG" \
+            -f message="Build $TAG" \
+            -f object="$SHA" \
+            -f type=commit)
+          TAG_SHA=$(printf '%s' "$TAG_OBJECT" | jq -r .sha)
+
+          gh api "repos/${REPO}/git/refs" \
+            -f ref="refs/tags/${TAG}" \
+            -f sha="$TAG_SHA"
+          echo "Tagged $SHA as $TAG"

@@ -52,7 +52,7 @@ There are two builds. Both produce `Sunrise3.xex`.
 
 ### Xenon Forge (no XDK)
 
-This build uses [Xenon Forge](https://github.com/landaire/xenon-forge), an open-source Xbox 360 toolchain: a patched clang and an open-source SDK. It needs no Microsoft XDK and runs on Linux, macOS and Windows. GitHub Actions builds every push with it ([`.github/workflows/xenon-forge.yml`](.github/workflows/xenon-forge.yml)) and uploads `Sunrise3.xex` as an artifact.
+This build uses [Xenon Forge](https://github.com/landaire/xenon-forge), an open-source Xbox 360 toolchain: a patched clang and an open-source SDK. It needs no Microsoft XDK and runs on Linux, macOS and Windows. GitHub Actions builds every push and pull request with it (see [Versions](#versions)).
 
 > [!WARNING]
 > The Xenon Forge build is experimental. It compiles and links, but it has not been tested on a console yet. Use the XDK build for releases until it has.
@@ -85,6 +85,15 @@ How the build is put together:
 ### XDK
 
 Open `Sunrise3.sln` in Visual Studio 2010 with the Xbox 360 XDK installed, and build the `Release_LTCG` configuration.
+
+### Versions
+
+Builds are named with a Bungie-style build string, `{seq}.{yy}.{mm}.{dd}.{hhmm}.{branch}`, for example `00042.26.12.17.0534.main`. `seq` is the GitHub Actions run number and the time is UTC.
+
+- Every push to a branch runs [`build.yml`](.github/workflows/build.yml). It computes the build string with [`scripts/compute-build-string.sh`](scripts/compute-build-string.sh), builds `Sunrise3.xex`, uploads it as the artifact `Sunrise3-<build string>`, and tags the commit with the build string.
+- The build string is compiled into the plugin, which prints it to the debug output when it loads. The XEX version is `0.0.{seq}.0`.
+- Pull requests run [`build_pr.yml`](.github/workflows/build_pr.yml) and build as `untracked version`, with no tag. Local builds and XDK builds are untracked too.
+- When a release is published on a build tag, [`release-assets.yml`](.github/workflows/release-assets.yml) attaches that build's `Sunrise3.xex` to it.
 
 ## Credits
 

@@ -1,0 +1,44 @@
+name: Build (PR)
+
+# Pull requests build as "untracked version": no seq, no tag, XEX version 0.0.0.1 (the committed
+# Sunrise2/xex.toml). The same build as build.yml, with the PR number and commit in the artifact name.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Sunrise3.xex
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache DotSlash and Buck2
+        uses: actions/cache@v4
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('bootstrap.sh', 'toolchains/buck2') }}
+
+      # No -c sunrise.build_string, so Sunrise2/BUCK compiles in "untracked version".
+      - name: Build
+        run: ./bin/buck2 build -m release -m ppc64-ilp32 //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
+
+      - name: Name the artifact
+        id: name
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "artifact=Sunrise3-pr${PR_NUMBER}-${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: xex/Sunrise3.xex
+          if-no-files-found: error

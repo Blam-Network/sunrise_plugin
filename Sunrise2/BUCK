@@ -9,6 +9,10 @@
 
 load("@xbox360//buck:xex.bzl", "xbox360_c_library", "xbox360_c_title")
 
+# Bungie-style build string, {seq}.{yy}.{mm}.{dd}.{hhmm}.{branch}. CI passes it with
+# -c sunrise.build_string=... (scripts/compute-build-string.sh); local builds are untracked.
+BUILD_STRING = read_config("sunrise", "build_string", "untracked version")
+
 # Stand-ins for the XDK and C++ library headers that sources include.
 xbox360_c_library(
     name = "xdk-compat-headers",
@@ -30,6 +34,7 @@ xbox360_c_title(
     ],
     compiler_flags = [
         "-DXENON_FORGE",
+        "-DSUNRISE_BUILD_STRING=\"{}\"".format(BUILD_STRING),
         # No C or C++ library exists for the console: keep the host's
         # /usr/include out and use only clang's own headers (stdarg.h,
         # stddef.h, stdint.h) and the SDK.

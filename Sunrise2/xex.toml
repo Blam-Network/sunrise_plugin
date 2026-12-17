@@ -5,5 +5,6 @@
 # image gets 4 KB pages (SMALL_PAGES).
 load_address = 0x91A00000
 module_flags = ["DLL"]
-version = "2.0.17559.0"
+# 0.0.{seq}.0 for CI builds, which write it before building; 0.0.0.1 is untracked.
+version = "0.0.0.1"
 compress = true
