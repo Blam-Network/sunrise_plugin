@@ -274,6 +274,12 @@ VOID SetupHaloPatches() {
 
 		Sunrise_Dbg("Loaded title %08X v %d", pExecutionId->TitleID, pExecutionId->Version);
 
+#ifdef SUNRISE_AUTO_UPDATE
+		// An installed update takes effect by rebooting, only ever at a Halo launch.
+		if (IsHalo(TitleID))
+			RebootIfUpdateInstalled();
+#endif
+
 		if (IsHalo(TitleID)) {
 			SetupStatsReadHook();
 			SetupLSPHooks();

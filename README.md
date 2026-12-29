@@ -49,7 +49,7 @@ The plugin creates `Sunrise3.ini` next to `Sunrise3.xex` the first time a game s
 
 ## Automatic updates
 
-Builds of the `release` branch update themselves. A few seconds after the console is online, the plugin checks the [latest GitHub release](https://github.com/Blam-Network/sunrise_plugin/releases/latest). If it is a newer `release` build, the plugin downloads it, replaces its own `Sunrise3.xex`, and restarts the console into it. On the dashboard the restart follows a short notification. During a game the plugin waits until you leave the game, so it never restarts mid-game. The previous version stays next to the new one as `Sunrise3.xex.old`.
+Builds of the `release` branch update themselves. A few seconds after the console is online, the plugin checks the [latest GitHub release](https://github.com/Blam-Network/sunrise_plugin/releases/latest). If it is a newer `release` build, the plugin downloads it and replaces its own `Sunrise3.xex`. The next time you launch Halo, a notification appears and the console restarts into the new version. That is the only time the plugin restarts the console: never on the dashboard and never mid-game. If you don't launch Halo, the new version runs from your next boot. The previous version stays next to the new one as `Sunrise3.xex.old`.
 
 A restart is needed because the running plugin cannot unload itself: its hooks into the system and the running title cannot be undone safely.
 
@@ -57,7 +57,6 @@ A restart is needed because the running plugin cannot unload itself: its hooks i
 - Builds from other branches, pull requests, local builds and XDK builds never update.
 - Set `AutoUpdate = false` in `Sunrise3.ini` to turn it off.
 - The plugin swaps the new file in by renames. If the running file cannot be renamed, the plugin copies it to `Sunrise3.xex.old` and overwrites it in place. If the update cannot be installed at all, nothing restarts and the next boot tries again.
-- Homebrew dashboards such as Aurora count as games: the restart waits until you reach the Xbox dashboard, or the update applies at your next boot.
 
 ## Building
 

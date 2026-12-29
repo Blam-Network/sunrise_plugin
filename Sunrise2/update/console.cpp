@@ -9,8 +9,9 @@
 // are jumps written into the import thunks of xam.xex and of every module
 // that loads, other threads may be inside them, and the new build needs the
 // same base address. So the update replaces Sunrise3.xex on disk and the
-// console reboots into it, at once unless a game is running, in which case
-// when the player leaves the game.
+// console reboots into it, but only when a Halo title launches (from
+// SetupHaloPatches, before any Halo patch): never on the dashboard and never
+// mid-game. Without a Halo launch, the update runs from the next boot.
 
 #include "../stdafx.h"
 #include "../Sunrise3.h"
@@ -331,37 +332,10 @@ bool Install(const UpdPackage *Package)
     return Installed;
 }
 
-// Whether a game is running. The system's own applications, the dashboard
-// (FFFE07D1) among them, have title IDs FFFExxxx; anything else counts as a
-// game, homebrew dashboards included.
-bool IsGameRunning()
-{
-    DWORD TitleId = XamGetCurrentTitleId();
-    return TitleId != 0 && (TitleId >> 16) != 0xFFFE;
-}
-
-// Reboots into the installed update: at once if no game is running,
-// otherwise as soon as the player leaves the game. Does not return.
-void RebootIntoUpdate(const char *Tag)
-{
-    bool Waiting = false;
-    for (;;) {
-        if (!IsGameRunning()) {
-            XNotify(L"Sunrise has been updated. Restarting your console...");
-            SleepMs(5000);
-            // The player may have started a game during the notice.
-            if (!IsGameRunning()) {
-                UpdLog("Rebooting into %s", Tag);
-                HalReturnToFirmware(HalRebootQuiesceRoutine);
-            }
-        } else if (!Waiting) {
-            UpdLog("Installed %s; rebooting when the game exits", Tag);
-            XNotify(L"Sunrise has been updated. Your console will restart when you leave this game.");
-            Waiting = true;
-        }
-        SleepMs(2000);
-    }
-}
+// The tag of the update installed on disk, once Install succeeded. The
+// running plugin is still the old build until the console reboots.
+char InstalledTag[128];
+volatile LONG UpdateInstalled = 0;
 
 bool WaitForNetwork()
 {
@@ -429,11 +403,23 @@ DWORD WINAPI UpdateThread(LPVOID)
         UpdLog("Could not install %s", Tag);
         return 0;
     }
-    RebootIntoUpdate(Tag);
+    memcpy(InstalledTag, Tag, sizeof(InstalledTag));
+    UpdateInstalled = 1;
+    UpdLog("Installed %s; the console restarts into it when Halo next launches", Tag);
     return 0;
 }
 
 } // namespace
+
+VOID RebootIfUpdateInstalled()
+{
+    if (!UpdateInstalled)
+        return;
+    UpdLog("Halo is launching; rebooting into %s", InstalledTag);
+    XNotify(L"Sunrise has been updated. Restarting your console...");
+    SleepMs(3000);
+    HalReturnToFirmware(HalRebootQuiesceRoutine);
+}
 
 VOID StartAutoUpdate()
 {

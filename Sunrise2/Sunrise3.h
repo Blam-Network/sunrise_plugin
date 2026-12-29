@@ -23,6 +23,9 @@ BOOL IsHalo(DWORD titleId);
 #ifdef SUNRISE_AUTO_UPDATE
 // Starts the background update check (update/console.cpp).
 VOID StartAutoUpdate();
+// Reboots into an update the check installed, if there is one. Called when a
+// Halo title launches, the only time the updater may reboot the console.
+VOID RebootIfUpdateInstalled();
 #endif
 
 #endif
