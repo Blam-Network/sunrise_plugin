@@ -1,0 +1,59 @@
+# BearSSL 0.6 (https://bearssl.org/, MIT licence, LICENSE.txt), the TLS client
+# of the plugin's automatic updater (Sunrise2/update/). src/ and inc/ are the
+# release tarball's, unchanged; libc/ is ours.
+#
+# Every source compiles; the title links with --gc-sections, so only what the
+# updater reaches stays in Sunrise3.xex.
+
+load("@xbox360//buck:xex.bzl", "xbox360_c_library")
+
+# The <string.h> BearSSL includes; the functions are in Sunrise2/xf/xdk_compat.cpp.
+xbox360_c_library(
+    name = "libc-headers",
+    header_root = "libc",
+    headers = ["libc/string.h"],
+)
+
+xbox360_c_library(
+    name = "bearssl",
+    srcs = glob(
+        ["src/**/*.c"],
+        exclude = [
+            # Xenon Forge rejects square_f256 ("the prologue is too long for
+            # the Xbox 360 function table"). BR_LOMUL=0 below selects the
+            # m31 curve code instead, so nothing the client uses needs it.
+            "src/ec/ec_p256_m15.c",
+            "src/ec/ec_all_m15.c",
+            # Server profiles: the updater is a client only, and these name
+            # the m15 code.
+            "src/ssl/ssl_server_*.c",
+        ],
+    ),
+    header_root = "inc",
+    headers = glob(["inc/*.h"]),
+    private_headers = glob(["src/**/*.h"]),
+    compiler_flags = [
+        # inner.h and config.h, which the sources include from src/.
+        "-Ithird_party/bearssl/src",
+        "-nostdlibinc",
+        "-ffunction-sections",
+        "-fdata-sections",
+        # No operating system services: the updater supplies entropy
+        # (XeCryptRandom) and the time for certificate checks.
+        "-DBR_USE_URANDOM=0",
+        "-DBR_USE_WIN32_RAND=0",
+        "-DBR_USE_UNIX_TIME=0",
+        "-DBR_USE_WIN32_TIME=0",
+        "-DBR_RDRAND=0",
+        "-DBR_AES_X86NI=0",
+        "-DBR_SSE2=0",
+        "-DBR_POWER8=0",
+        # PowerPC multiplies 32-bit values in constant time: use the m31
+        # code, not the m15 code meant for slow multipliers.
+        "-DBR_LOMUL=0",
+        # Aligned loads only: unaligned access to uncached memory faults.
+        "-DBR_BE_UNALIGNED=0",
+    ],
+    deps = [":libc-headers"],
+    visibility = ["PUBLIC"],
+)

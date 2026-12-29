@@ -10,6 +10,8 @@ extern BOOL bAllowRetailPlayers;
 extern BOOL bClearCacheOnLaunch;
 extern BOOL bLogEventsToStdout;
 extern BOOL bEnableDevkitSockpatch;
+extern BOOL bAutoUpdate;
+extern BOOL bIniLoaded;
 extern char BlamnetDomain[256];
 extern char DefaultBlamnetDomain[21];
 
@@ -17,5 +19,10 @@ VOID SpoofTitleVersion(PLDR_DATA_TABLE_ENTRY moduleTable);
 VOID SetupHaloPatches();
 VOID RegisterHaloServer();
 BOOL IsHalo(DWORD titleId);
+
+#ifdef SUNRISE_AUTO_UPDATE
+// Starts the background update check (update/console.cpp).
+VOID StartAutoUpdate();
+#endif
 
 #endif

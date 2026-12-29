@@ -30,6 +30,22 @@ jobs:
       - name: Build
         run: ./bin/buck2 build -m release -m ppc64-ilp32 //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
 
+      # The automatic updater only ships in release-branch builds; build it here too, so a pull
+      # request cannot break it unnoticed.
+      - name: Build with the automatic updater
+        run: >-
+          ./bin/buck2 build -m release -m ppc64-ilp32
+          -c sunrise.auto_update=true -c sunrise.build_seq=1 -c "sunrise.build_time=$(date -u +%s)"
+          //Sunrise2:Sunrise3 --out xex/Sunrise3-updater.xex
+
+      # TLS, HTTP and release parsing of the updater, natively and as big-endian PowerPC, against
+      # the real GitHub.
+      - name: Install the PowerPC cross compiler and qemu
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq g++-powerpc-linux-gnu qemu-user
+
+      - name: Test the updater core
+        run: tests/update/run.sh
+
       - name: Name the artifact
         id: name
         env:

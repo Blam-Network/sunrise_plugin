@@ -15,6 +15,7 @@
 #include "Detour.h"
 #include <ppcintrinsics.h>
 #include "HaloHooks.h"
+#include "Sunrise3.h"
 
 // Bungie-style build string, {seq}.{yy}.{mm}.{dd}.{hhmm}.{branch}, which CI passes
 // in (scripts/compute-build-string.sh). Local, pull request and XDK builds are untracked.
@@ -56,6 +57,10 @@ BOOL bDisableXNotify = FALSE;
 BOOL bLogEventsToStdout = TRUE;
 BOOL bClearCacheOnLaunch = TRUE;
 BOOL bEnableDevkitSockpatch = FALSE;
+// Release builds only (SUNRISE_AUTO_UPDATE): check GitHub for a newer release at boot.
+BOOL bAutoUpdate = TRUE;
+// Set once Readini has read Sunrise3.ini.
+BOOL bIniLoaded = FALSE;
 char BlamnetDomain[256] = "xbl.lsp.blam.network";
 char DefaultBlamnetDomain[21] = "xbl.lsp.blam.network";
 
@@ -637,6 +642,9 @@ BOOL APIENTRY DllMain(HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserve
 		SetupLoadHooks(nullptr);
 		bIsDevkit = *(DWORD*)0x8E038610 & 0x8000 ? FALSE : TRUE; // Simple devkit check
 		Sunrise_Dbg("%s loaded! Running on %s kernel", SunriseVers,bIsDevkit ? "Devkit" : "Retail");
+#ifdef SUNRISE_AUTO_UPDATE
+		StartAutoUpdate();
+#endif
 		break;
 	case DLL_THREAD_ATTACH:
 		break;

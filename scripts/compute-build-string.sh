@@ -9,6 +9,7 @@
 #   build_string  the build string, or "untracked version"
 #   xex_version   XEX version: 0.0.{seq}.0, or 0.0.0.1 when untracked
 #   seq, branch, stamp, commit
+#   epoch         the build time in Unix seconds (the time the stamp shows)
 #
 # Env:
 #   SUNRISE_BRANCH: branch name override (default: git rev-parse --abbrev-ref HEAD)
@@ -30,6 +31,7 @@ if [[ "${SUNRISE_UNTRACKED:-}" == "1" || "$branch_raw" == "HEAD" ]]; then
   echo "branch=$branch_raw"
   echo "stamp=00.00.00.0000"
   echo "commit=$commit"
+  echo "epoch=$(date -u +%s)"
   exit 0
 fi
 
@@ -55,10 +57,12 @@ if (( seq > 65535 )); then
   exit 1
 fi
 
-stamp=$(date -u '+%y.%m.%d.%H%M')
+epoch=$(date -u +%s)
+stamp=$(date -u -d "@$epoch" '+%y.%m.%d.%H%M')
 echo "build_string=$(printf '%05d' "$seq").$stamp.$branch"
 echo "xex_version=0.0.$seq.0"
 echo "seq=$seq"
 echo "branch=$branch"
 echo "stamp=$stamp"
 echo "commit=$commit"
+echo "epoch=$epoch"

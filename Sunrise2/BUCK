@@ -13,6 +13,28 @@ load("@xbox360//buck:xex.bzl", "xbox360_c_library", "xbox360_c_title")
 # -c sunrise.build_string=... (scripts/compute-build-string.sh); local builds are untracked.
 BUILD_STRING = read_config("sunrise", "build_string", "untracked version")
 
+# The automatic updater (update/), for release-branch builds: CI passes
+# -c sunrise.auto_update=true with the build's seq and time (Unix seconds).
+AUTO_UPDATE = read_config("sunrise", "auto_update", "false") == "true"
+BUILD_SEQ = read_config("sunrise", "build_seq", "0")
+BUILD_TIME = read_config("sunrise", "build_time", "0")
+
+UPDATE_SRCS = [
+    "update/console.cpp",
+    "update/https.cpp",
+    "update/release.cpp",
+    "update/trust_anchors.c",
+    "update/update.cpp",
+] if AUTO_UPDATE else []
+
+UPDATE_FLAGS = [
+    "-DSUNRISE_AUTO_UPDATE",
+    "-DSUNRISE_BUILD_SEQ={}UL".format(int(BUILD_SEQ)),
+    "-DSUNRISE_BUILD_TIME={}LL".format(int(BUILD_TIME)),
+] if AUTO_UPDATE else []
+
+UPDATE_DEPS = ["//third_party/bearssl:bearssl"] if AUTO_UPDATE else []
+
 # Stand-ins for the XDK and C++ library headers that sources include.
 xbox360_c_library(
     name = "xdk-compat-headers",
@@ -31,7 +53,7 @@ xbox360_c_title(
         "xf/imports.S",
         "xf/ini.cpp",
         "xf/xdk_compat.cpp",
-    ],
+    ] + UPDATE_SRCS,
     compiler_flags = [
         "-DXENON_FORGE",
         "-DSUNRISE_BUILD_STRING=\"{}\"".format(BUILD_STRING),
@@ -42,11 +64,11 @@ xbox360_c_title(
         "-nostdlibinc",
         # The console's wchar_t is 16 bits (L"" strings go to XNotifyQueueUI).
         "-fshort-wchar",
-    ],
+    ] + UPDATE_FLAGS,
     deps = [
         ":xdk-compat-headers",
         "xbox360//src/sdk:crt-dll",
-    ],
+    ] + UPDATE_DEPS,
     manifest = "xex.toml",
     visibility = ["PUBLIC"],
 )

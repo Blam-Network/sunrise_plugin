@@ -72,6 +72,8 @@ static void ApplyValue(const char *Section, size_t SectionLength, const char *Ke
             bDisableXNotify = ParseBool(Value, ValueLength, FALSE);
         else if (EqualsNoCase(Key, KeyLength, "EnableDevkitSockpatch"))
             bEnableDevkitSockpatch = ParseBool(Value, ValueLength, FALSE);
+        else if (EqualsNoCase(Key, KeyLength, "AutoUpdate"))
+            bAutoUpdate = ParseBool(Value, ValueLength, TRUE);
     } else if (EqualsNoCase(Section, SectionLength, "HALO_OPTIONS")) {
         if (EqualsNoCase(Key, KeyLength, "AllowRetailPlayers")) {
             bAllowRetailPlayers = ParseBool(Value, ValueLength, TRUE);
@@ -104,6 +106,7 @@ static bool LoadIni(const char *Path)
     // Defaults for keys the file leaves out, as SimpleIni's Get*Value defaults.
     bDisableXNotify = FALSE;
     bEnableDevkitSockpatch = FALSE;
+    bAutoUpdate = TRUE;
     bAllowRetailPlayers = TRUE;
     strncpy(BlamnetDomain, DefaultBlamnetDomain, sizeof(BlamnetDomain));
     bClearCacheOnLaunch = TRUE;
@@ -161,6 +164,8 @@ static bool SaveIni(const char *Path)
         "DisableXNotify = %s\n"
         "; Experimental. Enable this if you're using an XDK.\n"
         "EnableDevkitSockpatch = %s\n"
+        "; Release builds only: install new Sunrise releases from GitHub at boot.\n"
+        "AutoUpdate = %s\n"
         "\n"
         "[HALO_OPTIONS]\n"
         "; Enables matchmaking with Retail players\n"
@@ -171,7 +176,8 @@ static bool SaveIni(const char *Path)
         "ClearCacheOnLaunch = %s\n"
         "; Allows some halo builds to log to stdout, slight performance cost.\n"
         "LogEventsToStdout = %s\n",
-        BoolText(bDisableXNotify), BoolText(bEnableDevkitSockpatch), BoolText(bAllowRetailPlayers),
+        BoolText(bDisableXNotify), BoolText(bEnableDevkitSockpatch), BoolText(bAutoUpdate),
+        BoolText(bAllowRetailPlayers),
         BlamnetDomain, BoolText(bClearCacheOnLaunch), BoolText(bLogEventsToStdout));
     if (Length < 0 || Length >= (int)sizeof(Text))
         return false;
@@ -205,4 +211,5 @@ VOID Readini()
         Sunrise_Dbg("Error reading Sunrise3.ini. Generating new ini...");
         Writeini(TRUE);
     }
+    bIniLoaded = TRUE;
 }

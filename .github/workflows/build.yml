@@ -7,7 +7,9 @@ name: Build
 # release-assets.yml when a release is published on a build tag.
 #
 # The build string is compiled into the plugin (SUNRISE_BUILD_STRING) and the XEX version is
-# 0.0.{seq}.0, written into Sunrise2/xex.toml before the build.
+# 0.0.{seq}.0, written into Sunrise2/xex.toml before the build. Builds of the release branch
+# also get the automatic updater (Sunrise2/update/), which installs newer releases published
+# on release-branch build tags.
 on:
   push:
     branches:
@@ -28,6 +30,8 @@ jobs:
     outputs:
       build_string: ${{ steps.compute.outputs.build_string }}
       xex_version: ${{ steps.compute.outputs.xex_version }}
+      seq: ${{ steps.compute.outputs.seq }}
+      epoch: ${{ steps.compute.outputs.epoch }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +54,9 @@ jobs:
     env:
       BUILD_STRING: ${{ needs.prepare.outputs.build_string }}
       XEX_VERSION: ${{ needs.prepare.outputs.xex_version }}
+      SEQ: ${{ needs.prepare.outputs.seq }}
+      EPOCH: ${{ needs.prepare.outputs.epoch }}
+      AUTO_UPDATE: ${{ github.ref_name == 'release' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -67,10 +74,16 @@ jobs:
           grep '^version' Sunrise2/xex.toml
 
       - name: Build
-        run: >-
-          ./bin/buck2 build -m release -m ppc64-ilp32
-          -c "sunrise.build_string=${BUILD_STRING}"
-          //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
+        run: |
+          set -euo pipefail
+          UPDATE=()
+          if [[ "$AUTO_UPDATE" == "true" ]]; then
+            UPDATE=(-c sunrise.auto_update=true -c "sunrise.build_seq=${SEQ}" -c "sunrise.build_time=${EPOCH}")
+            echo "Release branch: building with the automatic updater"
+          fi
+          ./bin/buck2 build -m release -m ppc64-ilp32 \
+            -c "sunrise.build_string=${BUILD_STRING}" "${UPDATE[@]}" \
+            //Sunrise2:Sunrise3 --out xex/Sunrise3.xex
 
       # The file keeps its name, since Sunrise3.xex is what launch.ini points at; the artifact
       # name carries the build string.

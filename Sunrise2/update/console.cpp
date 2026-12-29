@@ -1,0 +1,358 @@
+// The automatic updater on the console: the update_platform.h functions over
+// the kernel and XAM, the background thread that checks GitHub after boot,
+// and the replacement of the plugin's own XEX file.
+//
+// Only release-branch builds compile this (SUNRISE_AUTO_UPDATE, set by
+// Sunrise2/BUCK from -c sunrise.auto_update=true). An update is written next
+// to the running file and swapped in by renames; it runs from the next boot.
+
+#include "../stdafx.h"
+#include "../Sunrise3.h"
+#include "../Utilities.h"
+
+#include "update.h"
+#include "update_platform.h"
+
+#if !defined(SUNRISE_BUILD_SEQ) || !defined(SUNRISE_BUILD_TIME)
+#error "SUNRISE_AUTO_UPDATE needs SUNRISE_BUILD_SEQ and SUNRISE_BUILD_TIME"
+#endif
+
+extern const char *SunriseVers;
+
+namespace {
+
+// Network calls on behalf of a system application, not the running title.
+const XNCALLER Caller = XNCALLER_SYSAPP;
+
+const INT WsaInProgress = 10036; // WSAEINPROGRESS
+const DWORD SocketTimeoutMs = 30000;
+
+// Days from January 1st of year 0 to 1970-01-01, as BearSSL counts them.
+const unsigned long UnixEpochDays = 719528;
+// Seconds from 1601-01-01 (KeQuerySystemTime's origin) to 1970-01-01.
+const LONGLONG FileTimeToUnix = 11644473600LL;
+
+void SleepMs(DWORD Milliseconds)
+{
+    LARGE_INTEGER Interval;
+    Interval.QuadPart = -(LONGLONG)Milliseconds * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// update_platform.h
+// ---------------------------------------------------------------------------
+
+extern "C" long UpdConnect(const char *Host, unsigned short Port)
+{
+    WSAEVENT Event = CreateEvent(NULL, FALSE, FALSE, NULL);
+    XNDNS *Dns = NULL;
+    if (NetDll_XNetDnsLookup(Caller, Host, Event, &Dns) != 0 || !Dns) {
+        UpdLog("DNS lookup of %s could not start", Host);
+        if (Event)
+            CloseHandle(Event);
+        return -1;
+    }
+    for (int Waited = 0; Dns->iStatus == WsaInProgress && Waited < 150; Waited++)
+        WaitForSingleObject(Event, 100);
+    IN_ADDR Address = Dns->aina[0];
+    bool Resolved = Dns->iStatus == 0 && Dns->cina > 0;
+    INT Status = Dns->iStatus;
+    NetDll_XNetDnsRelease(Caller, Dns);
+    if (Event)
+        CloseHandle(Event);
+    if (!Resolved) {
+        UpdLog("DNS lookup of %s failed (%d)", Host, Status);
+        return -1;
+    }
+
+    SOCKET Socket = NetDll_socket(Caller, AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (Socket == INVALID_SOCKET) {
+        UpdLog("socket failed (%d)", NetDll_WSAGetLastError(Caller));
+        return -1;
+    }
+    // A plain TCP socket to the internet, not an XNet secure one.
+    BOOL Insecure = TRUE;
+    NetDll_setsockopt(Caller, Socket, SOL_SOCKET, SO_INSECURE, (PCSTR)&Insecure, sizeof(Insecure));
+    DWORD Timeout = SocketTimeoutMs;
+    NetDll_setsockopt(Caller, Socket, SOL_SOCKET, SO_RCVTIMEO, (PCSTR)&Timeout, sizeof(Timeout));
+    NetDll_setsockopt(Caller, Socket, SOL_SOCKET, SO_SNDTIMEO, (PCSTR)&Timeout, sizeof(Timeout));
+
+    SOCKADDR_IN Remote;
+    memset(&Remote, 0, sizeof(Remote));
+    Remote.sin_family = AF_INET;
+    Remote.sin_port = Port; // The console is big-endian: network order already.
+    Remote.sin_addr = Address;
+    if (NetDll_connect(Caller, Socket, (const struct sockaddr *)&Remote, sizeof(Remote)) != 0) {
+        UpdLog("connect to %s failed (%d)", Host, NetDll_WSAGetLastError(Caller));
+        NetDll_closesocket(Caller, Socket);
+        return -1;
+    }
+    return (long)Socket;
+}
+
+extern "C" int UpdSend(long Socket, const unsigned char *Data, size_t Length)
+{
+    INT Count = NetDll_send(Caller, (SOCKET)Socket, (PCSTR)Data, (INT)Length, 0);
+    return Count == SOCKET_ERROR ? -1 : Count;
+}
+
+extern "C" int UpdRecv(long Socket, unsigned char *Data, size_t Length)
+{
+    INT Count = NetDll_recv(Caller, (SOCKET)Socket, (PCHAR)Data, (INT)Length, 0);
+    return Count == SOCKET_ERROR ? -1 : Count;
+}
+
+extern "C" void UpdClose(long Socket)
+{
+    if (Socket >= 0)
+        NetDll_closesocket(Caller, (SOCKET)Socket);
+}
+
+extern "C" void UpdRandom(unsigned char *Data, size_t Length)
+{
+    XeCryptRandom(Data, (ULONG)Length);
+}
+
+extern "C" void UpdNow(unsigned long *Days, unsigned long *Seconds)
+{
+    LARGE_INTEGER Now;
+    KeQuerySystemTime(&Now);
+    LONGLONG Unix = Now.QuadPart / 10000000 - FileTimeToUnix;
+    // A console whose clock was never set reads 2005 or so. Never check
+    // certificates against a time before this build was made.
+    if (Unix < (LONGLONG)SUNRISE_BUILD_TIME)
+        Unix = (LONGLONG)SUNRISE_BUILD_TIME;
+    *Days = (unsigned long)(UnixEpochDays + Unix / 86400);
+    *Seconds = (unsigned long)(Unix % 86400);
+}
+
+extern "C" void *UpdAlloc(size_t Size)
+{
+    return malloc(Size);
+}
+
+extern "C" void UpdFree(void *Pointer)
+{
+    free(Pointer);
+}
+
+extern "C" void UpdLog(const char *Format, ...)
+{
+    char Line[512];
+    va_list Arguments;
+    va_start(Arguments, Format);
+    vsnprintf(Line, sizeof(Line), Format, Arguments);
+    va_end(Arguments);
+    Sunrise_Print("[Sunrise3] Update: %s\n", Line);
+}
+
+// ---------------------------------------------------------------------------
+// Installing
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// The object path of the running XEX, such as
+// \Device\Harddisk0\Partition1\Plugins\Sunrise3.xex.
+bool GetModulePath(char *Path, size_t Size)
+{
+    PLDR_DATA_TABLE_ENTRY Module = NULL;
+    XexPcToFileHeader((PVOID)BASE_ADDR, &Module);
+    if (!Module || !Module->FullDllName.Buffer)
+        return false;
+    size_t Length = Module->FullDllName.Length / sizeof(WCHAR);
+    if (!Length || Length >= Size)
+        return false;
+    for (size_t Index = 0; Index < Length; Index++) {
+        WCHAR Character = Module->FullDllName.Buffer[Index];
+        if (Character == 0 || Character >= 0x80)
+            return false;
+        Path[Index] = (char)Character;
+    }
+    Path[Length] = 0;
+    return true;
+}
+
+NTSTATUS Open(const char *Path, ACCESS_MASK Access, ULONG Share, CREATE_DISPOSITION Disposition, HANDLE *Handle)
+{
+    ANSI_STRING Name;
+    RtlInitAnsiString(&Name, Path);
+    OBJECT_ATTRIBUTES Attributes = {NULL, &Name, OBJ_CASE_INSENSITIVE};
+    IO_STATUS_BLOCK Status;
+    return NtCreateFile(Handle, Access | SYNCHRONIZE, &Attributes, &Status, NULL, FILE_ATTRIBUTE_NORMAL, Share,
+        Disposition, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
+}
+
+bool WriteWholeFile(const char *Path, const unsigned char *Data, size_t Length)
+{
+    HANDLE File;
+    NTSTATUS Status = Open(Path, GENERIC_WRITE, 0, FILE_OVERWRITE_IF, &File);
+    if (!NT_SUCCESS(Status)) {
+        UpdLog("Could not create %s (%08X)", Path, (unsigned)Status);
+        return false;
+    }
+    size_t Written = 0;
+    while (Written < Length) {
+        DWORD Chunk = Length - Written > 0x10000 ? 0x10000 : (DWORD)(Length - Written);
+        DWORD Count = 0;
+        if (!WriteFile(File, Data + Written, Chunk, &Count, NULL) || Count == 0)
+            break;
+        Written += Count;
+    }
+    NtClose(File);
+    if (Written != Length) {
+        UpdLog("Could not write %s", Path);
+        return false;
+    }
+    return true;
+}
+
+NTSTATUS Rename(const char *From, const char *To)
+{
+    HANDLE File;
+    NTSTATUS Status = Open(From, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, &File);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    FILE_RENAME_INFORMATION Information;
+    memset(&Information, 0, sizeof(Information));
+    Information.ReplaceIfExists = TRUE;
+    Information.RootDirectory = NULL;
+    RtlInitAnsiString(&Information.FileName, To);
+    IO_STATUS_BLOCK Io;
+    Status = NtSetInformationFile(File, &Io, &Information, sizeof(Information), FileRenameInformation);
+    NtClose(File);
+    return Status;
+}
+
+void Delete(const char *Path)
+{
+    ANSI_STRING Name;
+    RtlInitAnsiString(&Name, Path);
+    OBJECT_ATTRIBUTES Attributes = {NULL, &Name, OBJ_CASE_INSENSITIVE};
+    NtDeleteFile(&Attributes);
+}
+
+enum InstallResult {
+    INSTALLED,
+    // The update is on disk as <path>.new, but the running file could not be
+    // moved aside.
+    STAGED,
+    FAILED,
+};
+
+InstallResult Install(const UpdPackage *Package)
+{
+    char Path[MAX_PATH], New[MAX_PATH + 8], Old[MAX_PATH + 8];
+    if (!GetModulePath(Path, sizeof(Path))) {
+        UpdLog("Could not find the plugin's own path");
+        return FAILED;
+    }
+    snprintf(New, sizeof(New), "%s.new", Path);
+    snprintf(Old, sizeof(Old), "%s.old", Path);
+
+    if (!WriteWholeFile(New, Package->Data, Package->Length))
+        return FAILED;
+
+    // Keep the running build as <path>.old: a way back if the update is bad.
+    Delete(Old);
+    NTSTATUS Status = Rename(Path, Old);
+    if (!NT_SUCCESS(Status)) {
+        UpdLog("Could not move %s aside (%08X); the update is in %s", Path, (unsigned)Status, New);
+        return STAGED;
+    }
+    Status = Rename(New, Path);
+    if (!NT_SUCCESS(Status)) {
+        UpdLog("Could not move %s into place (%08X)", New, (unsigned)Status);
+        if (!NT_SUCCESS(Rename(Old, Path)))
+            UpdLog("Could not restore %s from %s", Path, Old);
+        return FAILED;
+    }
+    UpdLog("Installed %s at %s", Package->Tag, Path);
+    return INSTALLED;
+}
+
+bool WaitForNetwork()
+{
+    // Up to 5 minutes after boot for an address and DNS servers.
+    for (int Attempt = 0; Attempt < 60; Attempt++) {
+        XNADDR Address;
+        DWORD Flags = NetDll_XNetGetTitleXnAddr(Caller, &Address);
+        if (Flags != XNET_GET_XNADDR_PENDING && !(Flags & XNET_GET_XNADDR_NONE) && (Flags & XNET_GET_XNADDR_DNS))
+            return true;
+        SleepMs(5000);
+    }
+    return false;
+}
+
+DWORD WINAPI UpdateThread(LPVOID)
+{
+    UpdLog("Build %s; waiting for the network", SunriseVers);
+    // Dashlaunch loads the plugin early in boot; let XAM bring up its own
+    // network stack before starting the system application's.
+    SleepMs(10000);
+    INT XNetStatus = NetDll_XNetStartup(Caller, NULL);
+    WSADATA WsaData;
+    INT WsaStatus = NetDll_WSAStartup(Caller, 0x0202, &WsaData);
+    if (XNetStatus != 0 || WsaStatus != 0)
+        UpdLog("XNetStartup returned %d, WSAStartup %d", XNetStatus, WsaStatus);
+
+    bool Online = WaitForNetwork();
+
+    // Sunrise3.ini is read when the first title (the dashboard) loads. If
+    // that has not happened yet, read it here.
+    for (int Waited = 0; !bIniLoaded && Waited < 30; Waited++)
+        SleepMs(1000);
+    if (!bIniLoaded && MountPath(MOUNT_POINT, GetMountPath()) == 0)
+        Readini();
+    if (!bAutoUpdate) {
+        UpdLog("Disabled by AutoUpdate in Sunrise3.ini");
+        return 0;
+    }
+    if (!Online) {
+        UpdLog("No network; not checking for updates");
+        return 0;
+    }
+
+    char UserAgent[160];
+    snprintf(UserAgent, sizeof(UserAgent), "Sunrise3/%s", SunriseVers);
+
+    UpdPackage Package;
+    UpdResult Result = UPD_ERROR;
+    for (int Attempt = 0; Attempt < 2; Attempt++) {
+        if (Attempt)
+            SleepMs(60000);
+        Result = UpdFetchNewer(SUNRISE_BUILD_SEQ, UserAgent, &Package);
+        if (Result != UPD_ERROR)
+            break;
+    }
+    if (Result != UPD_NEWER)
+        return 0;
+
+    InstallResult Installed = Install(&Package);
+    UpdFreePackage(&Package);
+    if (Installed == INSTALLED)
+        XNotify(L"Sunrise updated. Restart your console to use the new version.");
+    else if (Installed == STAGED)
+        XNotify(L"Sunrise update downloaded. Rename the .new file next to Sunrise3.xex to install it.");
+    return 0;
+}
+
+} // namespace
+
+VOID StartAutoUpdate()
+{
+    HANDLE Thread;
+    DWORD ThreadId;
+    // BearSSL's RSA and elliptic-curve code wants more than a default stack.
+    if (!NT_SUCCESS(ExCreateThread(&Thread, 64 * 1024, &ThreadId, (PVOID)XapiThreadStartup, UpdateThread, NULL,
+            0x2 | CREATE_SUSPENDED))) {
+        Sunrise_Dbg("Could not start the update thread");
+        return;
+    }
+    XSetThreadProcessor(Thread, 4);
+    ResumeThread(Thread);
+    CloseHandle(Thread);
+}
