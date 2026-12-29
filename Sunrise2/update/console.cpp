@@ -1,10 +1,16 @@
 // The automatic updater on the console: the update_platform.h functions over
 // the kernel and XAM, the background thread that checks GitHub after boot,
-// and the replacement of the plugin's own XEX file.
+// the replacement of the plugin's own XEX file, and the reboot into it.
 //
 // Only release-branch builds compile this (SUNRISE_AUTO_UPDATE, set by
-// Sunrise2/BUCK from -c sunrise.auto_update=true). An update is written next
-// to the running file and swapped in by renames; it runs from the next boot.
+// Sunrise2/BUCK from -c sunrise.auto_update=true).
+//
+// The running plugin cannot unload itself and load the new build: its hooks
+// are jumps written into the import thunks of xam.xex and of every module
+// that loads, other threads may be inside them, and the new build needs the
+// same base address. So the update replaces Sunrise3.xex on disk and the
+// console reboots into it, at once unless a game is running, in which case
+// when the player leaves the game.
 
 #include "../stdafx.h"
 #include "../Sunrise3.h"
@@ -186,10 +192,13 @@ NTSTATUS Open(const char *Path, ACCESS_MASK Access, ULONG Share, CREATE_DISPOSIT
         Disposition, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
 }
 
+const ULONG ShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+// Writes Data as the whole file, and flushes it to the drive.
 bool WriteWholeFile(const char *Path, const unsigned char *Data, size_t Length)
 {
     HANDLE File;
-    NTSTATUS Status = Open(Path, GENERIC_WRITE, 0, FILE_OVERWRITE_IF, &File);
+    NTSTATUS Status = Open(Path, GENERIC_WRITE, ShareAll, FILE_OVERWRITE_IF, &File);
     if (!NT_SUCCESS(Status)) {
         UpdLog("Could not create %s (%08X)", Path, (unsigned)Status);
         return false;
@@ -202,18 +211,52 @@ bool WriteWholeFile(const char *Path, const unsigned char *Data, size_t Length)
             break;
         Written += Count;
     }
+    IO_STATUS_BLOCK Io;
+    bool Flushed = NT_SUCCESS(NtFlushBuffersFile(File, &Io));
     NtClose(File);
-    if (Written != Length) {
+    if (Written != Length || !Flushed) {
         UpdLog("Could not write %s", Path);
         return false;
     }
     return true;
 }
 
+// Reads a whole file of at most MaxLength bytes into memory from UpdAlloc.
+bool ReadWholeFile(const char *Path, size_t MaxLength, unsigned char **Data, size_t *Length)
+{
+    HANDLE File;
+    NTSTATUS Status = Open(Path, GENERIC_READ, ShareAll, FILE_OPEN, &File);
+    if (!NT_SUCCESS(Status)) {
+        UpdLog("Could not open %s (%08X)", Path, (unsigned)Status);
+        return false;
+    }
+    unsigned char *Buffer = (unsigned char *)UpdAlloc(MaxLength);
+    size_t Read = 0;
+    bool Ok = Buffer != NULL;
+    while (Ok && Read < MaxLength) {
+        DWORD Chunk = MaxLength - Read > 0x10000 ? 0x10000 : (DWORD)(MaxLength - Read);
+        DWORD Count = 0;
+        if (!ReadFile(File, Buffer + Read, Chunk, &Count, NULL))
+            Ok = false;
+        else if (Count == 0)
+            break;
+        Read += Count;
+    }
+    NtClose(File);
+    if (!Ok || Read == MaxLength) {
+        UpdLog("Could not read %s", Path);
+        UpdFree(Buffer);
+        return false;
+    }
+    *Data = Buffer;
+    *Length = Read;
+    return true;
+}
+
 NTSTATUS Rename(const char *From, const char *To)
 {
     HANDLE File;
-    NTSTATUS Status = Open(From, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, &File);
+    NTSTATUS Status = Open(From, DELETE, ShareAll, FILE_OPEN, &File);
     if (!NT_SUCCESS(Status))
         return Status;
     FILE_RENAME_INFORMATION Information;
@@ -235,43 +278,89 @@ void Delete(const char *Path)
     NtDeleteFile(&Attributes);
 }
 
-enum InstallResult {
-    INSTALLED,
-    // The update is on disk as <path>.new, but the running file could not be
-    // moved aside.
-    STAGED,
-    FAILED,
-};
-
-InstallResult Install(const UpdPackage *Package)
+// Replaces the running plugin's file with the update, keeping the running
+// build as <path>.old, a way back if the update is bad.
+bool Install(const UpdPackage *Package)
 {
     char Path[MAX_PATH], New[MAX_PATH + 8], Old[MAX_PATH + 8];
     if (!GetModulePath(Path, sizeof(Path))) {
         UpdLog("Could not find the plugin's own path");
-        return FAILED;
+        return false;
     }
     snprintf(New, sizeof(New), "%s.new", Path);
     snprintf(Old, sizeof(Old), "%s.old", Path);
 
-    if (!WriteWholeFile(New, Package->Data, Package->Length))
-        return FAILED;
-
-    // Keep the running build as <path>.old: a way back if the update is bad.
+    // First choice: write the update beside the running file and swap the
+    // two by renames, so the plugin's file is never half-written.
+    if (!WriteWholeFile(New, Package->Data, Package->Length)) {
+        Delete(New);
+        return false;
+    }
     Delete(Old);
     NTSTATUS Status = Rename(Path, Old);
-    if (!NT_SUCCESS(Status)) {
-        UpdLog("Could not move %s aside (%08X); the update is in %s", Path, (unsigned)Status, New);
-        return STAGED;
-    }
-    Status = Rename(New, Path);
-    if (!NT_SUCCESS(Status)) {
+    if (NT_SUCCESS(Status)) {
+        Status = Rename(New, Path);
+        if (NT_SUCCESS(Status)) {
+            UpdLog("Installed %s at %s", Package->Tag, Path);
+            return true;
+        }
         UpdLog("Could not move %s into place (%08X)", New, (unsigned)Status);
         if (!NT_SUCCESS(Rename(Old, Path)))
             UpdLog("Could not restore %s from %s", Path, Old);
-        return FAILED;
+        Delete(New);
+        return false;
     }
-    UpdLog("Installed %s at %s", Package->Tag, Path);
-    return INSTALLED;
+    Delete(New);
+
+    // The running file could not be renamed: copy it to <path>.old and
+    // overwrite it in place.
+    UpdLog("Could not move %s aside (%08X); overwriting it in place", Path, (unsigned)Status);
+    unsigned char *Running;
+    size_t RunningLength;
+    if (!ReadWholeFile(Path, 8 * 1024 * 1024, &Running, &RunningLength))
+        return false;
+    bool Installed = false;
+    if (WriteWholeFile(Old, Running, RunningLength)) {
+        Installed = WriteWholeFile(Path, Package->Data, Package->Length);
+        if (Installed)
+            UpdLog("Installed %s at %s", Package->Tag, Path);
+        else if (!WriteWholeFile(Path, Running, RunningLength))
+            UpdLog("Could not restore %s; the previous build is in %s", Path, Old);
+    }
+    UpdFree(Running);
+    return Installed;
+}
+
+// Whether a game is running. The system's own applications, the dashboard
+// (FFFE07D1) among them, have title IDs FFFExxxx; anything else counts as a
+// game, homebrew dashboards included.
+bool IsGameRunning()
+{
+    DWORD TitleId = XamGetCurrentTitleId();
+    return TitleId != 0 && (TitleId >> 16) != 0xFFFE;
+}
+
+// Reboots into the installed update: at once if no game is running,
+// otherwise as soon as the player leaves the game. Does not return.
+void RebootIntoUpdate(const char *Tag)
+{
+    bool Waiting = false;
+    for (;;) {
+        if (!IsGameRunning()) {
+            XNotify(L"Sunrise has been updated. Restarting your console...");
+            SleepMs(5000);
+            // The player may have started a game during the notice.
+            if (!IsGameRunning()) {
+                UpdLog("Rebooting into %s", Tag);
+                HalReturnToFirmware(HalRebootQuiesceRoutine);
+            }
+        } else if (!Waiting) {
+            UpdLog("Installed %s; rebooting when the game exits", Tag);
+            XNotify(L"Sunrise has been updated. Your console will restart when you leave this game.");
+            Waiting = true;
+        }
+        SleepMs(2000);
+    }
 }
 
 bool WaitForNetwork()
@@ -331,12 +420,16 @@ DWORD WINAPI UpdateThread(LPVOID)
     if (Result != UPD_NEWER)
         return 0;
 
-    InstallResult Installed = Install(&Package);
+    char Tag[sizeof(Package.Tag)];
+    memcpy(Tag, Package.Tag, sizeof(Tag));
+    bool Installed = Install(&Package);
     UpdFreePackage(&Package);
-    if (Installed == INSTALLED)
-        XNotify(L"Sunrise updated. Restart your console to use the new version.");
-    else if (Installed == STAGED)
-        XNotify(L"Sunrise update downloaded. Rename the .new file next to Sunrise3.xex to install it.");
+    if (!Installed) {
+        // The next boot downloads it again and retries.
+        UpdLog("Could not install %s", Tag);
+        return 0;
+    }
+    RebootIntoUpdate(Tag);
     return 0;
 }
 
